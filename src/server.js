@@ -163,12 +163,12 @@ function createApp(opts) {
   // ---- Public health & operator status ----
   fastify.get("/health", async (_req, reply) => {
     reply.header("cache-control", "no-store");
-    return buildHealth(false);
+    return buildHealth();
   });
 
   fastify.get("/status", async (_req, reply) => {
     reply.header("cache-control", "no-store").type("text/html; charset=utf-8");
-    return renderStatusHtml(buildHealth(false));
+    return renderStatusHtml(buildHealth());
   });
 
   // ---- 13F Funds (Whales) ----
@@ -466,8 +466,6 @@ function createApp(opts) {
           await pipeline(req.body, fs.createWriteStream(tmpPath));
         } else if (Buffer.isBuffer(req.body)) {
           fs.writeFileSync(tmpPath, req.body);
-        } else if (name.endsWith(".json") && req.body && typeof req.body === "object") {
-          fs.writeFileSync(tmpPath, JSON.stringify(req.body));
         } else {
           return reply.code(400).send({ ok: false, error: "expected application/octet-stream (or JSON for whale.json)" });
         }
@@ -505,14 +503,19 @@ function createApp(opts) {
     }
     const headers = token ? { authorization: "Bearer " + token, "x-internal-key": token } : {};
     const fetchFn = o.pullFetch || fetch;
-    const mRes = await fetchFn(sourceUrl + "/api/admin/filings-export/manifest", {
-      headers,
-      signal: AbortSignal.timeout(60 * 1000),
-    });
-    if (!mRes || !mRes.ok) {
-      return reply.code(502).send({ ok: false, error: "source manifest HTTP " + (mRes ? mRes.status : "no response") });
+    let mRes, sourceManifest;
+    try {
+      mRes = await fetchFn(sourceUrl + "/api/admin/filings-export/manifest", {
+        headers,
+        signal: AbortSignal.timeout(60 * 1000),
+      });
+      if (!mRes || !mRes.ok) {
+        return reply.code(502).send({ ok: false, error: "source manifest HTTP " + (mRes ? mRes.status : "no response") });
+      }
+      sourceManifest = await mRes.json();
+    } catch (e) {
+      return reply.code(502).send({ ok: false, error: "source manifest failed: " + String((e && e.message) || e) });
     }
-    const sourceManifest = await mRes.json();
     const wanted = Array.isArray(b.files) && b.files.length
       ? b.files.filter((f) => Object.hasOwn(SNAPSHOT_FILES, f))
       : Object.keys(SNAPSHOT_FILES);

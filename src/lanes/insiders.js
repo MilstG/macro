@@ -198,14 +198,17 @@ function createInsidersLane(deps) {
           nDeriv: p.nDeriv,
         };
         if (!p.issuer.tk) {
-          store.insidersSave(f.acc, head, []);
+          const savedEmpty = store.insidersSave(f.acc, head, []);
+          if (savedEmpty == null) { insStat.fail++; insLastErr = "insidersSave failed for " + f.acc; continue; }
           store.insidersMark(f.acc, 1, "issuer has no trading symbol: " + (p.issuer.name || "unnamed"));
           insStat.noSym++;
           done++;
           await sleep(INS_PARSE_GAP);
           continue;
         }
-        rows += store.insidersSave(f.acc, head, p.tx);
+        const saved = store.insidersSave(f.acc, head, p.tx);
+        if (saved == null) { insStat.fail++; insLastErr = "insidersSave failed for " + f.acc; continue; }
+        rows += saved;
         if (!p.tx.length) store.insidersMark(f.acc, 1, p.nDeriv ? "derivative rows only" : "no transactions on the form");
         insStat.ok++;
         insStat.tx += p.tx.length;

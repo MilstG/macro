@@ -48,7 +48,9 @@ function readJsonSafe(filePath) {
     try {
       if (!fs.existsSync(candidate)) continue;
       return JSON.parse(fs.readFileSync(candidate, "utf8"));
-    } catch (_) {}
+    } catch (e) {
+      console.warn(`[macro] failed to read JSON ${candidate}: ${(e && e.message) || e}`);
+    }
   }
   return null;
 }
@@ -238,7 +240,8 @@ function openStore(dataDir) {
       try {
         writeAtomicJson(whaleFile, data);
         return true;
-      } catch (_) {
+      } catch (e) {
+        console.warn(`[macro] saveWhale failed: ${(e && e.message) || e}`);
         return false;
       }
     },
@@ -378,13 +381,18 @@ function openStore(dataDir) {
 
       // Close open SQLite handles so WAL/SHM files can be replaced cleanly with zero corruption.
       this.close();
+      let backedUp = false;
       try {
-        try { fs.unlinkSync(backupPath); } catch (_) {}
         if (fs.existsSync(destPath)) {
           try {
             const st = fs.statSync(destPath);
-            if (st.size > 0 && st.size <= 100 * 1024 * 1024) fs.copyFileSync(destPath, backupPath);
-          } catch (_) {}
+            if (st.size > 0 && st.size <= 100 * 1024 * 1024) {
+              fs.copyFileSync(destPath, backupPath);
+              backedUp = true;
+            }
+          } catch (e) {
+            console.warn(`[macro] pre-import backup skipped for ${name}: ${(e && e.message) || e}`);
+          }
         }
         if (spec.kind === "sqlite") {
           for (const suf of ["-wal", "-shm"]) {
@@ -402,6 +410,7 @@ function openStore(dataDir) {
         name,
         bytes: fs.statSync(destPath).size,
         sha256: actualSha,
+        backedUp,
         inspection,
       };
     },

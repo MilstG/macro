@@ -180,7 +180,7 @@ ON CONFLICT(acc) DO UPDATE SET tk=excluded.tk, form=excluded.form, url=excluded.
       } catch (e) { try { d.exec("ROLLBACK"); } catch (_) {} return { seen: rows.length, added: 0, error: e.message }; }
       return { seen: rows.length, added };
     },
-    // The parse queue, oldest-filed first so a backlog drains in the order the market saw it.
+    // The parse queue, newest-filed first so recent Form 4s surface promptly.
     insidersPending(n) { const d = this.openInsiders(); if (!d) return [];
       try { return d.prepare("SELECT acc, tk, form, filed, url FROM filing WHERE parsed=0 AND COALESCE(tries,0) < 4 ORDER BY filed DESC LIMIT ?")
         .all(Math.max(1, Math.min(200, n | 0 || 20))); } catch (_) { return []; } },
@@ -190,7 +190,7 @@ ON CONFLICT(acc) DO UPDATE SET tk=excluded.tk, form=excluded.form, url=excluded.
     // panel can break a failure count down into reasons instead of asking to be believed.
     insidersMark(acc, state, note) { const d = this.openInsiders(); if (!d) return;
       try { d.prepare("UPDATE filing SET parsed=?, pnote=? WHERE acc=?").run(state | 0, note || null, String(acc)); } catch (_) {} },
-    insidersSave(acc, head, tx) { const d = this.openInsiders(); if (!d) return 0;
+    insidersSave(acc, head, tx) { const d = this.openInsiders(); if (!d) return null;
       const h = head || {};
       try {
         d.exec("BEGIN");
@@ -222,7 +222,11 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
             t.kind || "S", t.strike == null ? null : +t.strike, t.expiry || null, t.under || null);
         d.exec("COMMIT");
         return (tx || []).length;
-      } catch (_e) { try { d.exec("ROLLBACK"); } catch (_) {} return 0; }
+      } catch (e) {
+        try { d.exec("ROLLBACK"); } catch (_) {}
+        console.warn(`[macro] insidersSave failed for ${acc}: ${(e && e.message) || e}`);
+        return null;
+      }
     },
     // Search tokens: every word must appear somewhere in the row, in any order — a person is
     // written "Tan Lip-Bu" on one form and "TAN LIP BU" on another, and one LIKE over the whole
@@ -515,12 +519,20 @@ ON CONFLICT(id) DO UPDATE SET member=excluded.member, lname=excluded.lname, fnam
       if (o.starred) where.push("member IN (SELECT member FROM watch)");
       try { return d.prepare(`SELECT id, chamber, member, filed, url FROM filing WHERE ${where.join(" AND ")}
         ORDER BY filed DESC, id DESC LIMIT ?`).all(...args, Math.max(1, Math.min(100, o.limit | 0 || 12))); } catch (_) { return []; } },
+    congressFilingById(id) { const d = this.openCongress(); if (!d || !id) return null;
+      try { return d.prepare("SELECT id, chamber, docId, yr, member, lname, fname, suffix, state, dist, type, typeRaw, filed, url, amends, parsed, nTx, tries, pnote FROM filing WHERE id=?").get(String(id)) || null; }
+      catch (e) { console.warn(`[macro] congressFilingById failed for ${id}: ${(e && e.message) || e}`); return null; } },
     // (-135) parse state of the given filing ids (id -> parsed), for the Senate fallback feed: a filing the
     // primary path already read is never overwritten by a third party's transcription of it.
-    congressFilingState(ids) { const d = this.openCongress(); const out = new Map(); if (!d || !ids || !ids.length) return out;
+    // Returns null on DB error so callers abort instead of treating seen filings as unparsed.
+    congressFilingState(ids) { const d = this.openCongress(); if (!d) return null;
+      const out = new Map(); if (!ids || !ids.length) return out;
       try { const q = d.prepare("SELECT parsed FROM filing WHERE id=?");
-        for (const id of ids) { const r = q.get(String(id)); if (r) out.set(String(id), r.parsed == null ? 0 : r.parsed | 0); } } catch (_) {}
-      return out; },
+        for (const id of ids) { const r = q.get(String(id)); if (r) out.set(String(id), r.parsed == null ? 0 : r.parsed | 0); }
+        return out; } catch (e) {
+          console.warn(`[macro] congressFilingState failed: ${(e && e.message) || e}`);
+          return null;
+        } },
     congressSaveTx(fid, rows) { const d = this.openCongress(); if (!d) return 0;
       const del = d.prepare("DELETE FROM tx WHERE fid=?");
       const ins = d.prepare("INSERT INTO tx(fid,ln,owner,asset,ticker,act,txDate,notified,loAmt,hiAmt,tkSrc,atype,src,cmt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
@@ -558,21 +570,6 @@ ON CONFLICT(id) DO UPDATE SET member=excluded.member, lname=excluded.lname, fnam
           ? "UPDATE filing SET parsed=0, tries=0, pnote=NULL WHERE type='ptr' AND COALESCE(typeRaw,'')<>'paper' AND (parsed<>1 OR COALESCE(nTx,0)=0)"
           : "UPDATE filing SET parsed=0, tries=0, pnote=NULL WHERE type='ptr' AND parsed=2 AND COALESCE(typeRaw,'')<>'paper'";
         const r = d.prepare(sql).run();
-        return r && r.changes != null ? r.changes : 0;
-      } catch (_) { return 0; } },
-    // (-131) The extractor fix's one-time recovery: House filings the OLD text reader condemned —
-    // "scanned-image" (the e-filed 2026 PTRs carry a small logo image, and their text sat in streams
-    // the reader could not inflate), "pdf-but-no-text", and the OCR lane's empty verdicts on those
-    // same documents — go back on the parse queue, newest first and at most `limit` of them, so the
-    // normal daily cap and per-fetch pacing drain them. The old note rides along behind "rq131:" so
-    // a genuine scan the new reader still cannot read gets its OCR verdict back instead of being
-    // OCR'd a second time. Paper (typeRaw) rows and filings OCR actually read are never touched.
-    congressRequeueExtract(limit) { const d = this.openCongress(); if (!d) return 0;
-      try {
-        const r = d.prepare("UPDATE filing SET parsed=0, tries=0, pnote='rq131:' || COALESCE(pnote,'') WHERE id IN ("
-          + "SELECT id FROM filing WHERE type='ptr' AND parsed=2 AND COALESCE(chamber,'H')='H' AND COALESCE(typeRaw,'')<>'paper'"
-          + " AND (pnote LIKE 'scanned-image%' OR pnote LIKE 'pdf-but-no-text%' OR pnote LIKE 'ocr-no-usable-image%'"
-          + " OR pnote LIKE 'ocr-nothing-passed-validation%') ORDER BY filed DESC, id DESC LIMIT ?)").run(Math.max(1, Math.min(5000, limit | 0 || 1000)));
         return r && r.changes != null ? r.changes : 0;
       } catch (_) { return 0; } },
     // The failure breakdown. "unreadable" is a verdict, not a reason; this is the reason.

@@ -30,13 +30,6 @@ function parseEdgarAtom(xml, ticker) {
   const items = [];
   if (typeof xml !== "string" || !xml) return { items, entries: 0 };
   const entries = xml.split("<entry>").slice(1);
-  const deent = (s) =>
-    s
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .replace(/&quot;/g, '"')
-      .replace(/&#0?39;/g, "'")
-      .replace(/&amp;/g, "&");
   for (const e of entries) {
     const title = e.match(/<title[^>]*>([\s\S]*?)<\/title>/);
     const upd = e.match(/<updated>([^<]+)<\/updated>/);
@@ -47,13 +40,13 @@ function parseEdgarAtom(xml, ticker) {
     if (!title || !upd || !acc) continue;
     const pub = Date.parse(upd[1]);
     if (!Number.isFinite(pub)) continue;
-    const tRaw = deent(title[1]).trim();
+    const tRaw = edgar.xmlEnt(title[1]).trim();
     const dash = tRaw.indexOf(" - ");
     const form = (dash > 0 ? tRaw.slice(0, dash) : tRaw).trim();
     let desc = dash > 0 ? tRaw.slice(dash + 3).trim() : "";
     const sum = e.match(/<summary[^>]*>([\s\S]*?)<\/summary>/);
     if (sum) {
-      const its = [...deent(sum[1]).matchAll(/Item\s+[0-9]+\.[0-9]+[^<\n.]*(?:\.[^<\n]*)?/g)].map((m) =>
+      const its = [...edgar.xmlEnt(sum[1]).matchAll(/Item\s+[0-9]+\.[0-9]+[^<\n.]*(?:\.[^<\n]*)?/g)].map((m) =>
         m[0].replace(/\s+/g, " ").trim()
       );
       if (its.length) desc = its.slice(0, 4).join(" \u00b7 ");

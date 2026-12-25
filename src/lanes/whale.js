@@ -44,13 +44,7 @@ const holdsBasisLabel = (b, tk) =>
     : b === "name" ? "normalized name"
     : "filed-name substring";
 
-const whaleEnt = (s) =>
-  String(s)
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;/g, "'");
+const { xmlEnt: whaleEnt } = require("../compute");
 
 function whaleMoney(v) {
   if (v == null || !Number.isFinite(v)) return "\u2014";
@@ -179,24 +173,24 @@ function createWhaleLane(deps) {
     return hi == null ? -Infinity : hi - WHALE_KEEP_Q + 2;
   }
 
-  function whalePrevBook(cik, q) {
+  function whalePrevEntry(cik, q) {
     const f = whaleState.filings[cik];
     if (!f) return null;
-    const rows2 = Object.values(f)
-      .filter((x) => x && x.period)
-      .sort((a, b) => String(a.period).localeCompare(String(b.period)));
-    const i = rows2.findIndex((x) => whaleQOfPeriod(x.period) === q);
-    return i > 0 ? rows2[i - 1].book : null;
-  }
-
-  function whaleSeasonPrevAcc(cik, sq) {
-    const f = whaleState.filings[cik];
-    if (!f) return "";
     const seq = Object.values(f)
       .filter((x) => x && x.period)
       .sort((a, b) => String(a.period).localeCompare(String(b.period)));
-    const i = seq.findIndex((x) => whaleQOfPeriod(x.period) === sq);
-    return i > 0 ? seq[i - 1].acc : "";
+    const i = seq.findIndex((x) => whaleQOfPeriod(x.period) === q);
+    return i > 0 ? seq[i - 1] : null;
+  }
+
+  function whalePrevBook(cik, q) {
+    const prev = whalePrevEntry(cik, q);
+    return prev ? prev.book : null;
+  }
+
+  function whaleSeasonPrevAcc(cik, sq) {
+    const prev = whalePrevEntry(cik, sq);
+    return prev ? prev.acc : "";
   }
 
   function whaleSeasonInputs(q) {
@@ -480,7 +474,7 @@ function createWhaleLane(deps) {
       truncated = book.positions.length - WHALE_POS_CAP;
       book.positions = book.positions.slice(0, WHALE_POS_CAP);
     }
-    const q = whaleQOfPeriod(period) || whaleQOfPeriod(filedAt) || "?";
+    const q = whaleQOfPeriod(period) || (filedAt ? whaleQOfPeriod(new Date(filedAt).toISOString()) : null) || "?";
     const f = whaleState.filings[cik] || (whaleState.filings[cik] = {});
     const had = f[q];
     f[q] = {

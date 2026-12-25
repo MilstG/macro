@@ -66,7 +66,7 @@ function landedOn(d, q) {
 // the in-process path: the finalize, unless an earlier one already landed this quarter
 function finalizeOrLanded(d, q, cap) { return landedOn(d, q) || finalizeOn(d, q, cap); }
 
-if (!isMainThread && workerData && workerData.__xyz13fFin) {
+if (!isMainThread && workerData && workerData.__macro13fFin) {
   // ---- worker side ------------------------------------------------------------------------------
   let db = null;
   try {
@@ -105,7 +105,7 @@ if (!isMainThread && workerData && workerData.__xyz13fFin) {
       };
       const fallback = () => {
         if (settled) return; settled = true; cleanup();
-        // (audit-1030) the worker committed and then ended before "done": the commit's answer stands
+        // If the worker committed and exited before sending "done", keep the committed result.
         if (committed) { resolve(committed); return; }
         let r;
         try { r = syncFallback ? syncFallback() : { ok: false, error: "13F finalize worker unavailable" }; }
@@ -114,7 +114,7 @@ if (!isMainThread && workerData && workerData.__xyz13fFin) {
       };
       try {
         const { Worker } = require("worker_threads");
-        w = new Worker(wfile, { workerData: { __xyz13fFin: 1, file: path.resolve(file), q: String(q), cap: cap | 0 } });
+        w = new Worker(wfile, { workerData: { __macro13fFin: 1, file: path.resolve(file), q: String(q), cap: cap | 0 } });
       } catch (_) { fallback(); return; }
       if (sig) sig.addEventListener("abort", onAbort, { once: true });
       w.on("message", (m) => {

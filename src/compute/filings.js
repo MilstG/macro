@@ -989,10 +989,11 @@ const EFD_ATYPE = { "stock": "ST", "stock option": "OP", "corporate bond": "CS",
   "government security": "GS", "mutual fund": "MF", "exchange traded fund": "EF", "etf": "EF",
   "non-public stock": "PE", "other securities": "OT", "cryptocurrency": "OT", "commodities/futures contract": "OT" };
 const EFD_OWNER = { self: "self", spouse: "spouse", joint: "joint", child: "dependent", "dependent child": "dependent" };
+const { xmlEnt } = require("./edgar");
 function efdCell(html) {
-  return String(html || "").replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, " ")
-    .replace(/&nbsp;|&#160;/gi, " ").replace(/&amp;/g, "&").replace(/&#39;|&#x27;/gi, "'").replace(/&quot;/g, "\"")
-    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#35;/g, "#").replace(/\s+/g, " ").trim();
+  return xmlEnt(
+    String(html || "").replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, " ").replace(/&nbsp;|&#160;/gi, " ")
+  ).replace(/\s+/g, " ").trim();
 }
 function parseEfdPtr(html) {
   const src = typeof html === "string" ? html.slice(0, 4 * 1024 * 1024) : "";

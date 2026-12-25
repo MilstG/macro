@@ -448,7 +448,8 @@ function createCongressLane(deps) {
         let read = 0, rowsTotal = 0, empty = 0, failed = 0, pages = 0, checkbox = 0, first = null;
         try {
           const tmap = await sec.whaleTickerMap().catch(() => null);
-          const known = (sym) => !tmap || !!sec.whaleTickerOf(sym, tmap) || tmap.has(sym) || [...tmap.values()].includes(sym);
+          const symSet = sec.getWhaleSymSet();
+          const known = (sym) => !tmap || !!sec.whaleTickerOf(sym, tmap) || tmap.has(sym) || (symSet ? symSet.has(sym) : false);
           for (const f of queue) {
             if (sig && sig.aborted) break;
             try {
@@ -519,7 +520,7 @@ function createCongressLane(deps) {
       id = String(q[0].id).replace(/^H:/, "");
     }
     if (!/^\d{4,}$/.test(id)) return { ok: false, error: "usage: congress diag [docId]" };
-    const row = store.congressFilings({ limit: 500 }).find((r) => r.id === "H:" + id);
+    const row = store.congressFilingById("H:" + id);
     const yr = new Date().getUTCFullYear();
     const url = (row && row.url) || housePtrUrl(yr, id);
     try {
@@ -852,6 +853,7 @@ function createCongressLane(deps) {
       }
       const fils = [...by.values()];
       const state = store.congressFilingState(fils.map((f) => "S:" + f.uuid));
+      if (!state) return { ok: false, error: "congressFilingState unavailable — aborting FMP fallback" };
       const fresh = fils.filter((f) => !state.has("S:" + f.uuid));
       let added = 0, parsed = 0, tx = 0, kept = 0;
       if (fresh.length) {
