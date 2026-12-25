@@ -441,43 +441,50 @@ function createApp(opts) {
     return store.snapshotManifest({ hash: true });
   });
 
-  fastify.post("/admin/import/:name", async (req, reply) => {
-    reply.header("cache-control", "no-store");
-    if (!requireAdmin(req, reply)) return;
-    const name = String((req.params && req.params.name) || "");
-    if (!Object.hasOwn(SNAPSHOT_FILES, name)) {
-      return reply.code(400).send({ ok: false, error: `unsupported snapshot "${name}"` });
-    }
-    if (ingest.enabled || anyLaneBusy()) {
-      return reply.code(409).send({
-        ok: false,
-        error: "refusing snapshot import while INGEST_ENABLED=1 or pollers are active — set INGEST_ENABLED=0 first",
-      });
-    }
-    const tmpPath = path.join(dataDir, `.${name}.import.${process.pid}.${Date.now()}.tmp`);
-    try {
-      if (name.endsWith(".json") && req.body && typeof req.body === "object" && !req.body.readable) {
-        fs.writeFileSync(tmpPath, JSON.stringify(req.body));
-      } else if (req.body && typeof req.body.pipe === "function") {
-        await pipeline(req.body, fs.createWriteStream(tmpPath));
-      } else if (Buffer.isBuffer(req.body)) {
-        fs.writeFileSync(tmpPath, req.body);
-      } else {
-        return reply.code(400).send({ ok: false, error: "expected application/octet-stream (or JSON for whale.json)" });
+  fastify.register(async (impScope) => {
+    // Preserve exact raw bytes for application/json uploads (e.g. whale.json) so x-expected-sha256 matches verbatim.
+    impScope.removeContentTypeParser("application/json");
+    impScope.addContentTypeParser("application/json", { parseAs: "buffer" }, (_req, body, done) => {
+      done(null, body);
+    });
+    impScope.post("/admin/import/:name", { bodyLimit: 64 * 1024 * 1024 }, async (req, reply) => {
+      reply.header("cache-control", "no-store");
+      if (!requireAdmin(req, reply)) return;
+      const name = String((req.params && req.params.name) || "");
+      if (!Object.hasOwn(SNAPSHOT_FILES, name)) {
+        return reply.code(400).send({ ok: false, error: `unsupported snapshot "${name}"` });
       }
-      const expectedSha256 = req.headers["x-expected-sha256"] ? String(req.headers["x-expected-sha256"]).trim() : null;
-      const res = store.importSnapshotFromTemp(name, tmpPath, { expectedSha256 });
-      if (!res.ok) {
+      if (ingest.enabled || anyLaneBusy()) {
+        return reply.code(409).send({
+          ok: false,
+          error: "refusing snapshot import while INGEST_ENABLED=1 or pollers are active — set INGEST_ENABLED=0 first",
+        });
+      }
+      const tmpPath = path.join(dataDir, `.${name}.import.${process.pid}.${Date.now()}.tmp`);
+      try {
+        if (req.body && typeof req.body.pipe === "function") {
+          await pipeline(req.body, fs.createWriteStream(tmpPath));
+        } else if (Buffer.isBuffer(req.body)) {
+          fs.writeFileSync(tmpPath, req.body);
+        } else if (name.endsWith(".json") && req.body && typeof req.body === "object") {
+          fs.writeFileSync(tmpPath, JSON.stringify(req.body));
+        } else {
+          return reply.code(400).send({ ok: false, error: "expected application/octet-stream (or JSON for whale.json)" });
+        }
+        const expectedSha256 = req.headers["x-expected-sha256"] ? String(req.headers["x-expected-sha256"]).trim() : null;
+        const res = store.importSnapshotFromTemp(name, tmpPath, { expectedSha256 });
+        if (!res.ok) {
+          try { fs.unlinkSync(tmpPath); } catch (_) {}
+          return reply.code(422).send(res);
+        }
+        if (name === "whale.json") whale.hydrate();
+        if (name === "insiders.db") insiders.resetClusterMemo();
+        return res;
+      } catch (e) {
         try { fs.unlinkSync(tmpPath); } catch (_) {}
-        return reply.code(422).send(res);
+        return reply.code(500).send({ ok: false, error: String((e && e.message) || e) });
       }
-      if (name === "whale.json") whale.hydrate();
-      if (name === "insiders.db") insiders.resetClusterMemo();
-      return res;
-    } catch (e) {
-      try { fs.unlinkSync(tmpPath); } catch (_) {}
-      return reply.code(500).send({ ok: false, error: String((e && e.message) || e) });
-    }
+    });
   });
 
   // One-shot server-to-server pull from xyz-monitor's VACUUM INTO exporter (ideal over Railway private network!)

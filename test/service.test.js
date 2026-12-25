@@ -379,6 +379,21 @@ describe("macro-service API, auth, lanes, webhooks & safe DB import", () => {
       assert.equal(rPush.statusCode, 200);
       assert.equal(rPush.json().count, 2);
       assert.deepEqual(app.roster.tickers().sort(), ["AAPL", "NVDA"]);
+
+      // Direct application/json upload with pretty whitespace must preserve exact SHA-256 bytes
+      const prettyPath = path.join(srcDir, "whale-pretty.json");
+      const prettyJson = JSON.stringify({ ts: Date.now(), watch: [], filings: {}, unseen: {}, seasons: {} }, null, 2) + "\n";
+      fs.writeFileSync(prettyPath, prettyJson);
+      const prettySha = sha256File(prettyPath);
+      const directImp = await app.fastify.inject({
+        method: "POST",
+        url: "/admin/import/whale.json",
+        headers: { "x-api-key": "ak", "content-type": "application/json", "x-expected-sha256": prettySha },
+        payload: prettyJson,
+      });
+      assert.equal(directImp.statusCode, 200);
+      assert.equal(directImp.json().ok, true);
+      assert.equal(directImp.json().sha256, prettySha);
     } finally {
       fs.rmSync(srcDir, { recursive: true, force: true });
     }

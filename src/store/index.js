@@ -365,8 +365,12 @@ function openStore(dataDir) {
       // Close open SQLite handles so WAL/SHM files can be replaced cleanly with zero corruption.
       this.close();
       try {
+        try { fs.unlinkSync(backupPath); } catch (_) {}
         if (fs.existsSync(destPath)) {
-          try { fs.copyFileSync(destPath, backupPath); } catch (_) {}
+          try {
+            const st = fs.statSync(destPath);
+            if (st.size > 0 && st.size <= 100 * 1024 * 1024) fs.copyFileSync(destPath, backupPath);
+          } catch (_) {}
         }
         if (spec.kind === "sqlite") {
           for (const suf of ["-wal", "-shm"]) {
