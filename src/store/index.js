@@ -268,13 +268,27 @@ function openStore(dataDir) {
     },
 
     // Exact file + row-count + SQLite integrity manifest for zero-drift migration parity checks.
+    // Pass { fast: true } for /health and /status so routine probes never run PRAGMA integrity_check
+    // or full 3.3M-row scans on whale13f.db.
     snapshotManifest(opts) {
-      const includeHash = !opts || opts.hash !== false;
+      const fast = !!(opts && opts.fast);
+      const includeHash = !fast && (!opts || opts.hash !== false);
       const files = {};
       for (const [name, spec] of Object.entries(SNAPSHOT_FILES)) {
         const fp = path.join(dataDir, name);
         if (!fs.existsSync(fp)) {
           files[name] = { exists: false, bytes: 0, sha256: null, kind: spec.kind };
+          continue;
+        }
+        if (fast) {
+          const st = fs.statSync(fp);
+          files[name] = {
+            exists: true,
+            kind: spec.kind,
+            bytes: st.size,
+            mtimeMs: Math.round(st.mtimeMs),
+            ok: st.size > 0,
+          };
           continue;
         }
         // Checkpoint WAL first if the DB is open so row counts & file size reflect committed data

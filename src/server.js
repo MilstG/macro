@@ -114,12 +114,12 @@ function createApp(opts) {
     return whale.isBusy() || insiders.isBusy() || congress.isBusy();
   }
 
-  function buildHealth(includeHash) {
+  function buildHealth() {
     const w = whale.getWhale();
     const t13f = whale.t13fStatus();
     const ins = insiders.insidersStatus();
     const cong = congress.congressStatus();
-    const db = store.snapshotManifest({ hash: !!includeHash });
+    const db = store.snapshotManifest({ hash: false, fast: true });
     return {
       ok: true,
       status: "healthy",

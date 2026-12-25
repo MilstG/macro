@@ -39,14 +39,19 @@ function renderStatusHtml(snap) {
 
   const fileRows = Object.entries(files)
     .map(([name, info]) => {
-      const detail =
-        info.kind === "sqlite"
-          ? Object.entries(info.tables || {})
-              .map(([t, c]) => `${t}: ${c == null ? "—" : Number(c).toLocaleString()}`)
-              .join(" · ")
-          : info.counts
-          ? `watch: ${info.counts.watch} · books: ${info.counts.filingBooks} · seasons: ${info.counts.seasons}`
-          : "—";
+      let detail = "—";
+      if (info.kind === "sqlite" && info.tables) {
+        detail = Object.entries(info.tables)
+          .map(([t, c]) => `${t}: ${c == null ? "—" : Number(c).toLocaleString()}`)
+          .join(" · ");
+      } else if (info.counts) {
+        detail = `watch: ${info.counts.watch} · books: ${info.counts.filingBooks} · seasons: ${info.counts.seasons}`;
+      } else if (info.exists) {
+        if (name === "whale13f.db") detail = `quarters: ${(whale.quarters || []).join(", ") || "none"}`;
+        else if (name === "insiders.db") detail = `done: ${ins.done} · tx: ${ins.tx}`;
+        else if (name === "congress.db") detail = `filings: ${cong.filings} · tx: ${cong.tx}`;
+        else if (name === "whale.json") detail = `watched: ${whale.watchedFunds} funds`;
+      }
       return `<tr>
         <td class="mono">${esc(name)}</td>
         <td>${info.exists ? badge(info.ok, "OK", "ERR") : '<span class="badge dim">empty</span>'}</td>
