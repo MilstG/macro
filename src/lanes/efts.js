@@ -40,9 +40,12 @@ function normalizeHit(hit) {
   const adsh = src.adsh || adshPart || null;
   const cikRaw = Array.isArray(src.ciks) && src.ciks[0] ? String(src.ciks[0]).replace(/^0+/, "") : null;
   const adshNoDash = adsh ? String(adsh).replace(/-/g, "") : null;
-  const url = cikRaw && adshNoDash && docPart
-    ? `https://www.sec.gov/Archives/edgar/data/${cikRaw}/${adshNoDash}/${docPart}`
-    : (cikRaw && adshNoDash ? `https://www.sec.gov/Archives/edgar/data/${cikRaw}/${adshNoDash}/` : null);
+  const safeCik = cikRaw && /^\d+$/.test(cikRaw) ? cikRaw : null;
+  const safeAdsh = adshNoDash && /^\d+$/.test(adshNoDash) ? adshNoDash : null;
+  const safeDoc = docPart && /^[A-Za-z0-9._-]+$/.test(docPart) && !docPart.includes("..") ? docPart : null;
+  const url = safeCik && safeAdsh && safeDoc
+    ? `https://www.sec.gov/Archives/edgar/data/${safeCik}/${safeAdsh}/${safeDoc}`
+    : (safeCik && safeAdsh ? `https://www.sec.gov/Archives/edgar/data/${safeCik}/${safeAdsh}/` : null);
   const displayNames = Array.isArray(src.display_names) ? src.display_names.slice(0, 3) : [];
   const items = Array.isArray(src.items) ? src.items.slice(0, 8) : [];
   return {
@@ -84,7 +87,7 @@ function createEftsLane({ sec }) {
     const cleanTo = to && ISO_DATE_RE.test(to) ? to : "";
     const cleanLimit = Math.max(1, Math.min(25, Math.round(Number(limit) || 15)));
 
-    const key = JSON.stringify([cleanQ, cleanTk, cleanForms, cleanFrom, cleanTo, cleanLimit]);
+    const key = JSON.stringify([cleanQ, cleanTk, cleanForms.slice().sort(), cleanFrom, cleanTo, cleanLimit]);
     const now = Date.now();
     const hit = cache.get(key);
     if (hit && now - hit.at < CACHE_TTL_MS) {
@@ -95,7 +98,10 @@ function createEftsLane({ sec }) {
     if (cleanTk && sec && typeof sec.ensureCikMaps === "function") {
       try {
         const maps = await sec.ensureCikMaps();
-        const found = maps && maps.co ? maps.co.get(cleanTk) : (maps && maps.byTicker ? maps.byTicker.get(cleanTk) : null);
+        const hyph = cleanTk.replace(/\./g, "-");
+        const found = maps && maps.co
+          ? (maps.co.get(cleanTk) || maps.co.get(hyph))
+          : (maps && maps.byTicker ? (maps.byTicker.get(cleanTk) || maps.byTicker.get(hyph)) : null);
         if (found && found.cik != null) cik = found.cik;
       } catch (_) {}
     }
