@@ -14,6 +14,7 @@ const { createWebhookEmitter } = require("./webhooks");
 const { createWhaleLane } = require("./lanes/whale");
 const { createInsidersLane } = require("./lanes/insiders");
 const { createCongressLane } = require("./lanes/congress");
+const { createEftsLane } = require("./lanes/efts");
 const { renderStatusHtml } = require("./status-ui");
 
 function flagBool(val, fallback) {
@@ -81,6 +82,7 @@ function createApp(opts) {
     senateGapMs: o.senateGapMs,
     log,
   });
+  const efts = createEftsLane({ sec });
 
   const fastify = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
   fastify.register(compress, { global: true, threshold: 1024 });
@@ -398,6 +400,24 @@ function createApp(opts) {
       whales: whale.smartMoneyWhales(tk, name),
       congressRoll: congress.congressTickerRoll(tk),
     };
+  });
+
+  fastify.get("/api/v1/filings/search", async (req, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!requireRead(req, reply)) return;
+    const q = req.query || {};
+    const res = await efts.searchFilings({
+      q: q.q || "",
+      ticker: q.ticker || "",
+      forms: q.forms || "",
+      from: q.from || "",
+      to: q.to || "",
+      limit: q.limit || 15,
+    });
+    if (!res.ok) {
+      return reply.code(res.statusCode || 502).send({ ok: false, error: res.error });
+    }
+    return res;
   });
 
   fastify.get("/api/v1/scriptdata/events", async (req, reply) => {
