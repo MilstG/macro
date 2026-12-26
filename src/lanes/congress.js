@@ -158,6 +158,7 @@ function createCongressLane(deps) {
     store,
     sec,
     webhooks,
+    failureBuckets = null,
     version = "1.0.0",
     ocrRunner = runOcrPages,
     parseGapMs = 750,
@@ -471,12 +472,18 @@ function createCongressLane(deps) {
               const ocrRes = await ocrRunner(pageBufs, { signal: sig });
               if (!ocrRes || !ocrRes.ok) {
                 failed++;
-                if (!first) first = f.id + " -> " + ((ocrRes && ocrRes.error) || "OCR failed");
+                const errStr = (ocrRes && ocrRes.error) || "OCR failed";
+                if (failureBuckets) failureBuckets.record("congress-ocr-fail", errStr.slice(0, 80), f.id);
+                if (!first) first = f.id + " -> " + errStr;
                 continue;
               }
               pages += ocrRes.pages || pageBufs.length;
               const out = ocrPtrRows(ocrRes.text || "", { filed: f.filed || null, known });
               if (!out.rows.length) {
+                const reason = out.checkbox
+                  ? "ocr-checkbox-form"
+                  : "ocr-nothing-passed:" + (out.dropped[0] ? out.dropped[0].why : "no candidate rows");
+                if (failureBuckets) failureBuckets.record("congress-ocr-empty", reason, f.id);
                 store.congressNote(
                   f.id,
                   out.checkbox
