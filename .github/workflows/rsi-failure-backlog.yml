@@ -1,0 +1,91 @@
+name: rsi-failure-backlog
+on:
+  schedule:
+    # Weekly deterministic OCR / ticker-miss backlog check every Monday at 05:30 UTC.
+    # Zero unattended LLM spend; opens/updates one rolling GitHub Issue (`rsi-backlog`)
+    # only when any bucket hits count >= min_count (default 3).
+    - cron: "30 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      min_count:
+        description: "Minimum bucket occurrences to surface in rsi-backlog"
+        required: false
+        default: "3"
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: rsi-failure-backlog
+  cancel-in-progress: false
+
+jobs:
+  check-buckets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RSI_DISABLED: ${{ vars.RSI_DISABLED || '0' }}
+      MACRO_BUCKETS_URL: ${{ vars.MACRO_BUCKETS_URL || '' }}
+      MACRO_SERVICE_ADMIN_KEY: ${{ secrets.MACRO_SERVICE_ADMIN_KEY }}
+      RSI_MIN_COUNT: ${{ github.event.inputs.min_count || '3' }}
+    steps:
+      - name: Check RSI kill-switch
+        id: guard
+        run: |
+          if [ "$RSI_DISABLED" = "1" ]; then
+            echo "RSI_DISABLED=1 — skipping scheduled run."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.guard.outputs.skip != 'true'
+      - uses: actions/setup-node@v4
+        if: steps.guard.outputs.skip != 'true'
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        if: steps.guard.outputs.skip != 'true'
+        run: npm ci
+      - name: Lint & test suite
+        if: steps.guard.outputs.skip != 'true'
+        run: npm run lint && npm test
+      - name: Pull anonymized failure buckets (if configured)
+        if: steps.guard.outputs.skip != 'true'
+        id: buckets
+        run: |
+          if [ -z "$MACRO_BUCKETS_URL" ]; then
+            echo "MACRO_BUCKETS_URL not configured — dry run only." >> "$GITHUB_STEP_SUMMARY"
+            echo "actionable=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          curl -fsSL -H "x-api-key: ${MACRO_SERVICE_ADMIN_KEY}" "${MACRO_BUCKETS_URL}?min_count=${RSI_MIN_COUNT}" > /tmp/buckets.json
+          node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync("/tmp/buckets.json", "utf8"));
+            const rows = Array.isArray(data.buckets) ? data.buckets : [];
+            const lines = ["# Macro OCR & Ticker-Miss Backlog", "", `- Actionable buckets (>= ${process.env.RSI_MIN_COUNT}x): **${rows.length}**`, ""];
+            for (const b of rows) {
+              const ex = Array.isArray(b.samples) && b.samples[0] ? ` — e.g. "${b.samples[0]}"` : "";
+              lines.push(`- **[${b.kind}]** \`${b.key}\` (${b.count}x)${ex}`);
+            }
+            fs.writeFileSync("/tmp/buckets.md", lines.join("\n") + "\n");
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `actionable=${rows.length}\n`);
+          '
+      - name: Open or update rolling rsi-backlog issue
+        if: steps.guard.outputs.skip != 'true' && steps.buckets.outputs.actionable != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LABEL="rsi-backlog"
+          TITLE="RSI Backlog: Recurring Macro OCR & Ticker Misses"
+          gh label create "$LABEL" --color "0E8A16" --description "Deterministic weekly RSI backlog items" 2>/dev/null || true
+          NUM=$(gh issue list --label "$LABEL" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$NUM" ]; then
+            gh issue edit "$NUM" --title "$TITLE" --body-file /tmp/buckets.md
+          else
+            gh issue create --title "$TITLE" --label "$LABEL" --body-file /tmp/buckets.md
+          fi

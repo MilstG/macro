@@ -9,6 +9,7 @@ const compress = require("@fastify/compress");
 const pkg = require("../package.json");
 const { openStore, SNAPSHOT_FILES } = require("./store");
 const { createSecClient, HOUR, webBodyToFile } = require("./lib/http");
+const { createFailureBuckets } = require("./lib/failure-buckets");
 const { createRosterManager } = require("./roster");
 const { createWebhookEmitter } = require("./webhooks");
 const { createWhaleLane } = require("./lanes/whale");
@@ -68,13 +69,15 @@ function createApp(opts) {
   const sec = createSecClient({ extFetch: o.extFetch, version: pkg.version });
   const roster = createRosterManager({ dataDir, fetch: o.rosterFetch || o.extFetch, url: o.rosterUrl, internalKey: o.internalKey, log });
   const webhooks = createWebhookEmitter({ fetch: o.webhookFetch, url: o.webhookUrl, secret: o.webhookSecret, log });
+  const failureBuckets = createFailureBuckets({ dataDir });
 
   const whale = createWhaleLane({ store, sec, webhooks, log });
-  const insiders = createInsidersLane({ store, sec, roster, webhooks, log });
+  const insiders = createInsidersLane({ store, sec, roster, webhooks, failureBuckets, log });
   const congress = createCongressLane({
     store,
     sec,
     webhooks,
+    failureBuckets,
     version: pkg.version,
     ocrRunner: o.ocrRunner,
     parseGapMs: o.parseGapMs,
@@ -588,6 +591,25 @@ function createApp(opts) {
     reply.header("cache-control", "no-store");
     if (!requireAdmin(req, reply)) return;
     return webhooks.emit("macro.ping", { service: "macro-service", version: pkg.version, at: Date.now() });
+  });
+
+  fastify.get("/admin/failure-buckets", async (req, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!requireAdmin(req, reply)) return;
+    const q = req.query || {};
+    const minCount = q.min_count ? Number(q.min_count) : 1;
+    const kind = typeof q.kind === "string" && q.kind.trim() ? q.kind.trim() : null;
+    return {
+      ok: true,
+      summary: failureBuckets.summary(),
+      buckets: failureBuckets.list({ minCount, kind }),
+    };
+  });
+
+  fastify.post("/admin/failure-buckets/clear", { bodyLimit: 1024 }, async (req, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!requireAdmin(req, reply)) return;
+    return failureBuckets.clear();
   });
 
   // ---- Background schedulers (strictly OFF when INGEST_ENABLED=0) ----

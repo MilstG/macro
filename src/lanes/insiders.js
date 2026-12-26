@@ -15,7 +15,7 @@ const INS_ALERT_MAX = 10;
 const INS_REALERT_GAP = 10 * DAY;
 
 function createInsidersLane(deps) {
-  const { store, sec, roster, webhooks, log = () => {} } = deps;
+  const { store, sec, roster, webhooks, failureBuckets = null, log = () => {} } = deps;
 
   let insBusy = false;
   let insLastErr = null;
@@ -201,6 +201,7 @@ function createInsidersLane(deps) {
           const savedEmpty = store.insidersSave(f.acc, head, []);
           if (savedEmpty == null) { insStat.fail++; insLastErr = "insidersSave failed for " + f.acc; continue; }
           store.insidersMark(f.acc, 1, "issuer has no trading symbol: " + (p.issuer.name || "unnamed"));
+          if (failureBuckets) failureBuckets.record("insiders-no-sym", p.issuer.name || "unnamed", f.acc);
           insStat.noSym++;
           done++;
           await sleep(INS_PARSE_GAP);
